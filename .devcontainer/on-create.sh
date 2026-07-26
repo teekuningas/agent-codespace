@@ -5,14 +5,12 @@ set -euo pipefail
 
 echo "==> apt packages"
 sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+# Keep this list short — it is cold-boot time you pay for on every create.
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
   tmux \
   ripgrep \
   fd-find \
   jq \
-  htop \
-  tree \
-  unzip \
   direnv
 sudo rm -rf /var/lib/apt/lists/*
 

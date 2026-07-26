@@ -2,16 +2,17 @@
   "name": "codespace-meta",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
 
+  // Kept deliberately small: every feature is disk and cold-boot time, and
+  // both are billed. Language toolchains belong in each project's own nix
+  // shell, not here. Claude Code's installer ships a standalone binary, so
+  // there is no node feature.
   "features": {
     "ghcr.io/devcontainers/features/common-utils:2": {
-      "installZsh": true,
+      "installZsh": false,
       "configureZshAsDefaultShell": false,
       "upgradePackages": false
     },
     "ghcr.io/devcontainers/features/github-cli:1": {},
-    "ghcr.io/devcontainers/features/node:1": {
-      "version": "lts"
-    },
     "ghcr.io/devcontainers/features/nix:1": {
       "multiUser": false,
       "extraNixConfig": "experimental-features = nix-command flakes"
