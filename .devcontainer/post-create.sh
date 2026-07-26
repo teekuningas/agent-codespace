@@ -1,25 +1,18 @@
 #!/usr/bin/env bash
-# Runs once per codespace (not during prebuilds). Has access to secrets and
-# the extended GITHUB_TOKEN, so repo cloning and auth setup belong here.
+# Per-codespace setup. Has the secrets and the extended GITHUB_TOKEN.
 set -euo pipefail
 
-PERSIST=/workspaces/.persist
+mkdir -p workspace
+
+# Only /workspaces survives "Rebuild Container", so keep Claude's config there.
+PERSIST=/workspaces/.persist/.claude
 mkdir -p "$PERSIST"
+if [ -e "$HOME/.claude" ] && [ ! -L "$HOME/.claude" ]; then
+  cp -a "$HOME/.claude/." "$PERSIST/" 2>/dev/null || true
+  rm -rf "$HOME/.claude"
+fi
+ln -sfn "$PERSIST" "$HOME/.claude"
 
-# Only /workspaces survives a "Rebuild Container". Keep Claude's config,
-# credentials and session history there so a rebuild doesn't lose them.
-link_persistent() {
-  local name="$1" target="$PERSIST/$1" link="$HOME/$1"
-  mkdir -p "$target"
-  if [ -e "$link" ] && [ ! -L "$link" ]; then
-    cp -a "$link/." "$target/" 2>/dev/null || true
-    rm -rf "$link"
-  fi
-  ln -sfn "$target" "$link"
-}
-link_persistent .claude
-
-echo "==> git identity"
 git config --global init.defaultBranch main
 git config --global pull.rebase true
 if [ -n "${GIT_AUTHOR_NAME:-}" ]; then
@@ -29,22 +22,9 @@ if [ -n "${GIT_AUTHOR_EMAIL:-}" ]; then
   git config --global user.email "$GIT_AUTHOR_EMAIL"
 fi
 
-echo "==> auth check"
-if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-  echo "    claude: using CLAUDE_CODE_OAUTH_TOKEN"
-elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
-  echo "    claude: using ANTHROPIC_API_KEY"
-else
-  echo "    WARNING: no Claude credentials found. Set CLAUDE_CODE_OAUTH_TOKEN or"
-  echo "    ANTHROPIC_API_KEY at https://github.com/settings/codespaces, then"
-  echo "    stop and restart this codespace. Or run 'claude' and use /login."
+if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]; then
+  echo "WARNING: no Claude credentials. Add a secret at"
+  echo "https://github.com/settings/codespaces and grant it to this repo."
 fi
 
-# cwd is the workspace folder during lifecycle commands.
-# A clone failure must not fail creation — the codespace is still usable, and
-# you can fix repos.txt and re-run `sync-repos` by hand.
-echo "==> cloning repos"
-bash bin/sync-repos || echo "    WARNING: some repos did not sync (see above)"
-
-echo
-echo "Ready. Start work with:  work"
+echo "Ready.  get pnb docs   then   tmux"

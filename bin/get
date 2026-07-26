@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# get [owner/]repo...   clone into workspace/ (owner defaults to teekuningas)
+# get                   list what's already there
+set -euo pipefail
+
+OWNER=teekuningas
+WORKSPACE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/workspace"
+mkdir -p "$WORKSPACE"
+
+if [ $# -eq 0 ]; then
+  find "$WORKSPACE" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort
+  exit 0
+fi
+
+rc=0
+for arg; do
+  repo="${arg%/}"
+  [ -z "$repo" ] && continue
+  [[ "$repo" == */* ]] || repo="$OWNER/$repo"
+  dest="$WORKSPACE/${repo##*/}"
+
+  if [ -d "$dest/.git" ]; then
+    echo "have   ${repo##*/}"
+    continue
+  fi
+
+  echo "clone  $repo"
+  gh repo clone "$repo" "$dest" -- --quiet </dev/null || {
+    # Access comes from customizations.codespaces.repositories in
+    # devcontainer.json, and only applies to codespaces created after it changed.
+    echo "       failed — is $repo covered by devcontainer.json?"
+    rc=1
+  }
+done
+exit $rc
