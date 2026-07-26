@@ -1,0 +1,7 @@
+# Repos cloned into /workspaces alongside this one.
+# One "owner/name" per line. Re-run `sync-repos` after editing — no rebuild needed.
+# Note: repos outside the teekuningas account also need an entry in
+# .devcontainer/devcontainer.json under customizations.codespaces.repositories.
+
+teekuningas/docs
+teekuningas/pnb

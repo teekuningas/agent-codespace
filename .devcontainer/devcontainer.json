@@ -1,0 +1,83 @@
+{
+  "name": "codespace-meta",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "installZsh": true,
+      "configureZshAsDefaultShell": false,
+      "upgradePackages": false
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "lts"
+    },
+    "ghcr.io/devcontainers/features/nix:1": {
+      "multiUser": false,
+      "extraNixConfig": "experimental-features = nix-command flakes"
+    }
+  },
+
+  // A *minimum*, not a request — it filters which machine types you may pick.
+  // Deliberately low so the cheap 2-core machine stays available; choose a
+  // bigger one at creation time with `gh codespace create -m standardLinux32gb`.
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+
+  // Extends GITHUB_TOKEN to your other repos so `git clone` / `gh pr create`
+  // work against them. You are prompted to authorize this at creation time.
+  // Only repos under the same account as this one can be referenced.
+  "customizations": {
+    "codespaces": {
+      "repositories": {
+        "teekuningas/*": {
+          "permissions": {
+            "contents": "write",
+            "pull_requests": "write",
+            "issues": "write"
+          }
+        }
+      }
+    },
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "jnoortheen.nix-ide"
+      ]
+    }
+  },
+
+  // Declared here so GitHub prompts for them when you create the codespace.
+  // Set the values at https://github.com/settings/codespaces
+  "secrets": {
+    "CLAUDE_CODE_OAUTH_TOKEN": {
+      "description": "Claude Code subscription token. Generate on a machine with a browser via `claude setup-token`.",
+      "documentationUrl": "https://code.claude.com/docs/en/authentication"
+    },
+    "ANTHROPIC_API_KEY": {
+      "description": "Alternative to CLAUDE_CODE_OAUTH_TOKEN: pay-per-token API key. Set only one of the two.",
+      "documentationUrl": "https://console.anthropic.com/settings/keys"
+    },
+    "GIT_AUTHOR_NAME": {
+      "description": "Optional. Name used for commits made in this codespace."
+    },
+    "GIT_AUTHOR_EMAIL": {
+      "description": "Optional. Email used for commits made in this codespace."
+    }
+  },
+
+  // onCreate runs during prebuilds, so tool installation gets baked into the
+  // prebuilt image. postCreate runs per-codespace and needs the auth token.
+  "onCreateCommand": "bash .devcontainer/on-create.sh",
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+
+  // Pinned because remoteEnv below hardcodes this user's home directory.
+  "remoteUser": "vscode",
+
+  "remoteEnv": {
+    "PATH": "${containerEnv:PATH}:/home/vscode/.local/bin:/workspaces/codespace-meta/bin"
+  }
+}

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Attach to the persistent tmux session, creating it if needed.
+#
+#   work            attach to session "dev"
+#   work pnb        attach to session "pnb" (starts in /workspaces/pnb if it exists)
+#
+# Everything you run in here survives your phone losing the connection, and
+# survives you closing the browser tab. It does NOT survive the codespace
+# being stopped.
+set -euo pipefail
+
+SESSION="${1:-dev}"
+START_DIR="/workspaces/$SESSION"
+[ -d "$START_DIR" ] || START_DIR="/workspaces"
+
+if ! tmux has-session -t "$SESSION" 2>/dev/null; then
+  tmux new-session -d -s "$SESSION" -c "$START_DIR"
+fi
+
+exec tmux attach-session -t "$SESSION"
