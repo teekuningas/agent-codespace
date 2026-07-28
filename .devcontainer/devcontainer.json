@@ -13,7 +13,17 @@
     "ghcr.io/devcontainers/features/nix:1": {
       "multiUser": false,
       "extraNixConfig": "experimental-features = nix-command flakes"
-    }
+    },
+    // Installs tailscale and starts tailscaled from a container entrypoint, so
+    // it comes back on every stop->start. Declares capAdd NET_ADMIN/NET_RAW/
+    // MKNOD and mknods /dev/net/tun itself, which is why kernel mode works
+    // here at all — and kernel mode is required, because mosh needs UDP.
+    //
+    // We deliberately set no TS_AUTH_KEY. The feature only runs `tailscale up`
+    // when one is present, so leaving it unset reduces this to "install and run
+    // the daemon" and avoids its hardcoded --hostname/--accept-routes. We
+    // authenticate once, by hand, per codespace. See README "Tailscale".
+    "ghcr.io/tailscale/codespace/tailscale:1": {}
   },
 
   // A minimum, not a request — low so the cheap 2-core machine stays available.
@@ -58,6 +68,10 @@
 
   "onCreateCommand": "bash .devcontainer/on-create.sh",
   "postCreateCommand": "bash .devcontainer/post-create.sh",
+  // Runs on every start, including stop->start. The Tailscale feature's
+  // entrypoint should already have started tailscaled; this is a safety net,
+  // because that failing is otherwise invisible until you cannot connect.
+  "postStartCommand": "bash .devcontainer/post-start.sh",
 
   // Pinned because remoteEnv hardcodes this user's home.
   "remoteUser": "vscode",

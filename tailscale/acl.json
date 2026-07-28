@@ -1,34 +1,32 @@
-// Example/default ACLs for unrestricted connections.
+// Tailnet policy — source of truth.
+//
+// Paste this file WHOLE into the JSON editor at
+// https://login.tailscale.com/admin/acls; it replaces the entire policy.
+// Re-export back over this file after any change made in the web UI, or this
+// copy silently drifts from what is actually enforced.
+//
+// Format is HuJSON: comments and trailing commas are allowed.
 {
-// Declare static groups of users. Use autogroups for all users or users with a specific role.
-	// "groups": {
-	//  	"group:example": ["alice@example.com", "bob@example.com"],
-	// },
-
-	// Define the tags which can be applied to devices and by which users.
+	// Tagging is the security boundary, not a label. A device authenticated
+	// with --advertise-tags is owned by the tag and loses its user identity.
 	"tagOwners": {
-		"tag:jyu": ["autogroup:admin"],
+		"tag:jyu":       ["autogroup:admin"],
+		"tag:codespace": ["autogroup:admin"],
 	},
 
-	// Define access control lists for users, groups, autogroups, tags,
-	// Tailscale IP addresses, and subnet ranges.
 	"acls": [
-		// Allow all connections.
-		// Comment this section out if you want to define specific restrictions.
-		// {"action": "accept", "src": ["*"], "dst": ["*:*"]},
-
-		// Allow unlimited access for user erkkahe@gmail.com
+		// Full access for the tailnet owner, from any device. This already
+		// covers reaching the codespace — including mosh's UDP 60000-61000 and
+		// any dev-server ports — so no codespace-specific rule is needed here.
 		{
 			"action": "accept",
 			"src":    ["erkkahe@gmail.com"],
 			"dst":    ["*:*"],
 		},
-		// {
-		// 	"action": "accept",
-		// 	"src":    ["*"],
-		// 	"dst":    ["*:*"],
-		// },
-		// Allow incoming access to jyu2401-62 for those shared with.
+
+		// Two external collaborators reach jyu-tagged hosts on http(s) only.
+		// Deliberately NOT extended to tag:codespace: that grant would expose
+		// every dev server running in the codespace to them.
 		{
 			"action": "accept",
 			"src": [
@@ -41,6 +39,25 @@
 			],
 			"dst": ["tag:jyu:443,80"],
 		},
+
+		// NOTE: tag:codespace appears as "src" in no rule above, and the
+		// blanket {"src":["*"],"dst":["*:*"]} starter rule is absent. The
+		// codespace can therefore reach NOTHING on the tailnet, which is the
+		// intended posture for a box that runs agents. This governs tailnet
+		// traffic only; ordinary internet access from the codespace is
+		// unaffected.
+	],
+
+	// Tailscale SSH is default-deny. Without this block, `tailscale up --ssh`
+	// locks out everyone including the owner.
+	"ssh": [
+		// "accept" rather than "check": "check" forces periodic browser
+		// re-authentication, which is miserable on a phone.
+		{
+			"action": "accept",
+			"src":    ["erkkahe@gmail.com"],
+			"dst":    ["tag:codespace"],
+			"users":  ["vscode"],
+		},
 	],
 }
-

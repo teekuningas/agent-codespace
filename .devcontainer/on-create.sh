@@ -3,8 +3,11 @@
 set -euo pipefail
 
 sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+# mosh: the server half must live here, and it is the whole reason Tailscale
+# earns its place — it survives phone sleep and cell<->wifi roaming, which the
+# gh tunnel does not.
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-  tmux ripgrep fd-find jq direnv
+  tmux ripgrep fd-find jq direnv mosh
 sudo rm -rf /var/lib/apt/lists/*
 sudo ln -sf "$(command -v fdfind)" /usr/local/bin/fd
 
@@ -22,6 +25,12 @@ command -v direnv >/dev/null && eval "$(direnv hook bash)"
 # Start in workspace/, but only when the shell opened at its default location.
 if [ "$PWD" = "$HOME" ] || [ "$PWD" = /workspaces/codespace-meta ]; then
   cd /workspaces/codespace-meta/workspace 2>/dev/null || true
+fi
+# postStart's tailnet warning scrolls past in the creation log, so surface it
+# where it is actually read. Socket check first so this cannot hang a shell.
+if [ -S /var/run/tailscale/tailscaled.sock ] &&
+   [ "$(tailscale status --json 2>/dev/null | jq -r '.BackendState // ""')" = "NeedsLogin" ]; then
+  echo "tailscale: not logged in. See 'tailscale up' line in .devcontainer/post-start.sh"
 fi
 EOF
 fi

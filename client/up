@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Start the codespace and attach to it over the tailnet.
+#
+# Runs on the CLIENT (laptop or phone), not in the codespace. Needs: gh
+# (authenticated), tailscale (connected), mosh.
+#
+#   Control plane = gh      find + start. Tailscale can never wake a stopped
+#                           codespace: there is no tailscaled to reach.
+#   Data plane    = mosh    survives sleep, roaming and IP changes.
+set -euo pipefail
+
+REPO=${CS_REPO:-teekuningas/codespace-meta}
+HOST=${CS_HOST:-codespace-meta}          # MagicDNS name, set by `tailscale up --hostname`
+SESSION=${CS_SESSION:-main}
+TIMEOUT=${CS_TIMEOUT:-300}
+# If `tailscale ssh` turns out not to work as mosh's transport, set
+# CS_SSH="ssh" and use openssh with a key instead. See README.
+SSH=${CS_SSH:-tailscale ssh}
+
+for c in gh tailscale mosh jq; do
+  command -v "$c" >/dev/null || { echo "missing required command: $c" >&2; exit 1; }
+done
+
+# The random codespace name is unrelated to the MagicDNS name, and changes
+# whenever the codespace is recreated. Resolve it fresh rather than hardcoding.
+names=$(gh codespace list -R "$REPO" --json name -q '.[].name')
+count=$(printf '%s\n' "$names" | grep -c . || true)
+
+# More than one is a real hazard, not a preference: two codespaces both
+# advertising --hostname=codespace-meta collide, and MagicDNS quietly renames
+# the second to codespace-meta-1. Connecting to "whichever came back first"
+# would be a coin toss.
+if [ "$count" -gt 1 ]; then
+  echo "$count codespaces exist for $REPO; expected one:" >&2
+  printf '  %s\n' $names >&2
+  echo "Delete the extras (gh codespace delete -c NAME) — they fight over the" >&2
+  echo "MagicDNS name '$HOST'." >&2
+  exit 1
+fi
+
+name=$(printf '%s\n' "$names" | head -n1)
+
+if [ -z "$name" ]; then
+  cat >&2 <<EOF
+No codespace exists for $REPO.
+
+Creating one is not automated here: Tailscale and Claude each authenticate
+interactively, once per codespace, so a create can never be one-tap. Do it
+from a machine with a browser:
+
+  gh codespace create -R $REPO
+  gh codespace ssh -R $REPO
+
+  # then, inside the codespace:
+  tailscale up --advertise-tags=tag:codespace --hostname=$HOST \\
+               --ssh --accept-dns=false --accept-routes=false
+  claude   # authenticate once; ~/.claude is persisted
+
+Both survive stop/start and Rebuild Container, so this is rare.
+EOF
+  exit 1
+fi
+
+state=$(gh api "/user/codespaces/$name" --jq .state)
+if [ "$state" != "Available" ]; then
+  echo "codespace is $state; starting..."
+  gh api --method POST "/user/codespaces/$name/start" --silent
+fi
+
+# Wait for the tailnet node, NOT for gh's notion of readiness: gh considers a
+# codespace ready once its ssh server answers, which happens before
+# postStartCommand has run. The node appearing proves tailscaled is actually up.
+echo "waiting for '$HOST' on the tailnet (up to ${TIMEOUT}s)..."
+deadline=$(( $(date +%s) + TIMEOUT ))
+until tailscale status --json |
+      jq -e --arg h "$HOST" 'any(.Peer[]?; .HostName == $h and .Online)' >/dev/null 2>&1; do
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "timed out waiting for '$HOST'." >&2
+    echo "Check from the control plane:  gh codespace ssh -c $name -- tailscale status" >&2
+    exit 1
+  fi
+  sleep 2
+done
+
+mosh --ssh="$SSH" "vscode@$HOST" -- tmux new -A -s "$SESSION" || true
+
+# Billing runs while the codespace is up, used or not, so make stopping the
+# easy path rather than something to remember.
+printf '\nStop the codespace? [y/N] '
+read -r reply
+case "$reply" in
+  [yY]*) gh codespace stop -c "$name" ;;
+  *)     echo "left running; idle timeout will stop it eventually." ;;
+esac
