@@ -1,0 +1,46 @@
+// Example/default ACLs for unrestricted connections.
+{
+// Declare static groups of users. Use autogroups for all users or users with a specific role.
+	// "groups": {
+	//  	"group:example": ["alice@example.com", "bob@example.com"],
+	// },
+
+	// Define the tags which can be applied to devices and by which users.
+	"tagOwners": {
+		"tag:jyu": ["autogroup:admin"],
+	},
+
+	// Define access control lists for users, groups, autogroups, tags,
+	// Tailscale IP addresses, and subnet ranges.
+	"acls": [
+		// Allow all connections.
+		// Comment this section out if you want to define specific restrictions.
+		// {"action": "accept", "src": ["*"], "dst": ["*:*"]},
+
+		// Allow unlimited access for user erkkahe@gmail.com
+		{
+			"action": "accept",
+			"src":    ["erkkahe@gmail.com"],
+			"dst":    ["*:*"],
+		},
+		// {
+		// 	"action": "accept",
+		// 	"src":    ["*"],
+		// 	"dst":    ["*:*"],
+		// },
+		// Allow incoming access to jyu2401-62 for those shared with.
+		{
+			"action": "accept",
+			"src": [
+				"jptalask@gmail.com",
+				"arjuleht@jyu.fi",
+				//"ari.hayrinen@gmail.com",
+				//"ville@heila.la",
+				//"kajander.anna@gmail.com",
+				//"juha-matti.sulander@outlook.com",
+			],
+			"dst": ["tag:jyu:443,80"],
+		},
+	],
+}
+
