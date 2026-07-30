@@ -25,7 +25,8 @@ for arg; do
   fi
 
   echo "clone  $repo"
-  gh repo clone "$repo" "$dest" -- --quiet </dev/null || {
+  # Not --quiet: git's progress is the only sign a large clone is alive.
+  gh repo clone "$repo" "$dest" </dev/null || {
     # Access comes from customizations.codespaces.repositories in
     # devcontainer.json, and only applies to codespaces created after it changed.
     echo "       failed — is $repo covered by devcontainer.json?"

@@ -4,20 +4,13 @@ set -euo pipefail
 
 mkdir -p workspace
 
-# Only /workspaces survives "Rebuild Container", so Claude's state lives there.
+# Rebuild Container wipes everything outside /workspaces, so Claude's state
+# lives there. Both halves or neither: ~/.claude holds the credentials,
+# ~/.claude.json holds project trust and MCP config, and persisting one without
+# the other gives a codespace that is logged in but has forgotten every project.
 #
-# Both halves must move together or not at all: ~/.claude holds the OAuth
-# credentials (.credentials.json), ~/.claude.json holds project trust, MCP
-# config and session state. Persisting only one leaves a codespace that is
-# logged in but has forgotten every project, which reads as a broken install
-# rather than as lost state.
-#
-# This buys exactly one scenario — Rebuild Container, which happens whenever
-# devcontainer.json changes. A delete/recreate wipes /workspaces too.
-#
-# Symlinking a file is only safe because Claude writes through the link rather
-# than replacing it with a rename(); verified, but worth re-checking if a
-# future version starts losing settings across rebuilds.
+# Symlinking a file works only because Claude writes through the link instead of
+# renaming over it. Recheck that if settings ever start vanishing on rebuild.
 PERSIST=/workspaces/.persist
 mkdir -p "$PERSIST"
 

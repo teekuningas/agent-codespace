@@ -51,9 +51,9 @@ name needed. Measured: ~3 s when it is already running, ~20 s from stopped.
 Shells open in `workspace/`, which starts empty:
 
 ```sh
-get pnb docs        # owner defaults to teekuningas
-get nixos/nixpkgs   # or give one explicitly
-get                 # list what is cloned
+get pnb docs          # owner defaults to teekuningas
+get someone/theirs    # or give one explicitly
+get                   # list what is cloned
 ```
 
 `get` needs `GITHUB_TOKEN`, which Codespaces exports through the login shell.
@@ -61,9 +61,8 @@ Interactive sessions have it; `gh codespace ssh -- <cmd>` does not, so scripted
 use needs `gh codespace ssh -- bash -lc '…'`.
 
 **Start long work inside `tmux`** (`tmux a`, or `tmux` if there is no session
-yet). This matters: if your connection dies, anything not inside a multiplexer
-dies with it — measured, not folklore. tmux is installed but nothing here
-assumes it; use `screen` instead if you prefer.
+yet): if the connection dies, anything not inside a multiplexer dies with it.
+tmux is installed but nothing here assumes it; use `screen` if you prefer.
 
 Then run Claude inside that session. It can commit and push to any
 `teekuningas/*` repo; git identity is configured automatically from your GitHub
@@ -114,7 +113,7 @@ so you cannot even read the build log to find out why.
 A codespace stops after `--idle-timeout` of inactivity, and **activity means a
 connected client through GitHub's tunnel**. A live `gh codespace ssh` session
 counts: one held open with traffic kept a 5-minute-timeout codespace alive for
-over 34 minutes. Polling the REST API does not count.
+45 minutes. Polling the REST API does not count.
 
 Two consequences:
 
@@ -167,8 +166,7 @@ This design deliberately has no VPN. The one thing it cannot do is survive a
 network change: a phone that sleeps, or moves wifi↔cell, drops the connection,
 and you reconnect and `tmux a`. If that becomes annoying enough, mosh fixes it —
 but mosh needs UDP to the container, which GitHub's tunnel cannot carry, so it
-requires Tailscale underneath. That was built and measured before being removed;
-what it costs, so the trade is clear if you revisit it:
+requires Tailscale underneath. What that costs, so the trade is clear:
 
 - The Tailscale devcontainer feature, running in **kernel mode**
   (`capAdd NET_ADMIN/NET_RAW/MKNOD`, `/dev/net/tun`) — userspace networking
@@ -186,7 +184,7 @@ what it costs, so the trade is clear if you revisit it:
 - **Your codespace stops while you are working.** Tailnet traffic never touches
   GitHub's infrastructure, so GitHub cannot see it: a mosh session with 89
   heartbeats over 30 minutes did not delay the idle stop by one second, while a
-  `gh` session kept a 5-minute codespace alive for 34 minutes.
+  `gh` session kept a 5-minute codespace alive for 45.
 
 What it buys: roaming tolerance, ~0.33 s reconnects instead of ~3.2 s, and
 direct access to container ports. That last one is not exclusive —
