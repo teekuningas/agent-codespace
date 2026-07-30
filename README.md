@@ -27,11 +27,10 @@ The policy in [`tailscale/acl.json`](tailscale/acl.json) is pasted into the
 admin console and confirmed working: the node registers with
 `tags=tag:codespace`, which is only possible if `tagOwners` accepts it.
 
-Four things this README previously claimed turned out to be wrong; all are
+Several things this README previously claimed turned out to be wrong; all are
 fixed in the config and corrected below. See
-[Verified facts and gotchas](#verified-facts-and-gotchas).
-
-Next session starts at [Next session](#next-session).
+[Verified facts and gotchas](#verified-facts-and-gotchas) and
+[What has been verified](#what-has-been-verified).
 
 ## Setup
 
@@ -41,52 +40,120 @@ Rebuild Container — so there is no auth key or OAuth token to store, rotate or
 leak. See [Tailscale](#tailscale-how-it-works).
 
 Optional, at <https://github.com/settings/codespaces> → Codespaces secrets
-(each needs **Repository access** granted to `codespace-meta`, or it is silently
+(needs **Repository access** granted to `codespace-meta`, or it is silently
 not injected):
 
 - `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` — only if you want Claude
-  pre-authenticated instead of logging in by hand. Set at most one.
-- `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`.
+  pre-authenticated instead of logging in by hand. Set at most one. Worth
+  setting if you might ever recreate from the phone: it removes one of the
+  browser round trips a fresh codespace needs.
+
+`GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` are **not** needed — Codespaces configures
+git identity from your GitHub account by itself (verified: `teekuningas` /
+`erkkahe@gmail.com`, with no secrets set). `post-create.sh` honours them if
+present, but setting them is redundant.
 
 Set idle timeout and retention on the same page. Recommended: **idle timeout
 240 min, retention 30 days** — reasoning under [Cost](#cost).
 
-**Phone client:** Termux (`pkg install gh openssh mosh`) on Android, Blink on iOS.
+Usage lives under [Creating a codespace](#creating-a-codespace),
+[Everyday use](#everyday-use) and [Phone (Termux)](#phone-termux).
 
-## Use
+## Creating a codespace
+
+Creation is the only step that needs a browser, and it needs it up to three
+times. Everything after — waking, connecting, working — is one command with no
+browser at all.
 
 ```sh
-gh codespace create -R teekuningas/codespace-meta -m basicLinux32gb
-gh codespace ssh
+gh codespace create -R teekuningas/codespace-meta -m basicLinux32gb \
+    --idle-timeout 240m --retention-period 720h
 ```
 
-`-m` is not optional when there is no terminal — without it, `create` tries to
-prompt for a machine type and fails with `error getting machine type: ... no
-terminal`. That matters on the phone and in any script.
+1. **Repository permissions.** The command stops and prints an
+   `allow_permissions` URL. Authorize, then re-run it unchanged. Skipping this
+   with `--default-permissions` gives a codespace that can only see
+   `codespace-meta`: `get` will not clone your other repos, and neither you nor
+   Claude can push to them.
+2. **Tailscale**, once inside (`gh codespace ssh`):
 
-Shells open in `workspace/`, which starts empty:
+   ```sh
+   tailscale up --advertise-tags=tag:codespace --hostname=codespace-meta \
+                --ssh --accept-dns=false --accept-routes=false --qr
+   ```
+
+   No `sudo`: `post-start.sh` grants the operator on every start. `--qr` prints
+   a scannable code, which is what makes this survivable from a phone.
+3. **Claude** — run `claude` once, unless `CLAUDE_CODE_OAUTH_TOKEN` is set as a
+   Codespaces secret, which removes this step permanently.
+
+Both logins survive stop/start **and** Rebuild Container, so this is once per
+codespace, not once per session. Only a delete/recreate repeats it.
+
+Keep exactly one codespace. Two both advertising `--hostname=codespace-meta`
+collide, and MagicDNS silently renames the second to `codespace-meta-1`;
+`client/up` refuses to guess between them.
+
+## Everyday use
+
+From the laptop or the phone, the whole thing is:
 
 ```sh
-get pnb docs        # clone; owner defaults to teekuningas
+client/up
+```
+
+It resolves the codespace, starts it if stopped, waits for it to answer on the
+tailnet, and `mosh`es into `tmux new -A -s main`. On exit it offers to stop the
+codespace — take that offer, because billing runs while it is up and the idle
+timer will not save you (see [Idle timeout](#verified-facts-and-gotchas)).
+
+Inside, `get` clones repos into `workspace/`:
+
+```sh
+get pnb docs        # owner defaults to teekuningas
 get nixos/nixpkgs   # or give one explicitly
-get                 # list what's cloned
+get                 # list what is cloned
 ```
 
-Then `tmux`, and run Claude inside it — a dropped connection won't kill the
-session, and `tmux attach` gets you back. Mouse mode is on, so scrolling works
-by touch.
-
-Once Tailscale is up, [`client/up`](client/up) replaces all of that: it resolves
-the codespace, starts it if stopped, waits for the tailnet node to appear, and
-`mosh`es into `tmux new -A -s main`. It runs on the *client*, so it is the same
-script on the laptop and the phone — which is the point of testing it from the
-laptop first. It deliberately does **not** create a codespace; see
-[Tailscale](#tailscale-how-it-works) for why creation can't be one-tap.
+Then run Claude inside tmux. A dropped connection cannot kill it, and mosh
+means roaming does not even drop the connection. Mouse mode is on, so scrolling
+works by touch.
 
 Repos outside the `teekuningas` account need adding to
 `customizations.codespaces.repositories` in
 [`devcontainer.json`](.devcontainer/devcontainer.json); permission changes only
 apply to codespaces created afterwards.
+
+## Phone (Termux)
+
+One-time setup:
+
+```sh
+pkg install gh mosh openssh git
+gh auth login -h github.com -p https -s codespace --skip-ssh-key
+git clone https://github.com/teekuningas/codespace-meta
+```
+
+Turn the **Tailscale app** on (always-on is fine). Termux does **not** need a
+`tailscale` CLI: Tailscale is a system VPN on Android, so Termux inherits
+tailnet connectivity for free. `client/up` deliberately depends on nothing but
+`gh`, `mosh` and `bash` for exactly this reason — anything shelling out to
+`tailscale` would work on the laptop and fail on the phone.
+
+There is **no SSH key to move onto the phone**. Tailscale SSH authenticates by
+tailnet identity, and `mosh` rides over plain `ssh` into it.
+
+Then, every session:
+
+```sh
+./codespace-meta/client/up
+```
+
+Put that behind a Termux:Widget button for one-tap access.
+
+If the codespace has been reaped while you are phone-only, re-creating it needs
+the browser round trips above. Android handles them fine — it is degraded, not
+blocked.
 
 ## The plan
 
@@ -278,18 +345,43 @@ activity is detected **by a connected client**. GitHub staff, on this exact
 complaint: *"Even if the codespace is still executing a process, the client will
 not detect activity on the user side and will eventually become idle and stop."*
 
-The consequence: **a Tailscale/mosh session is probably invisible to GitHub's
-activity tracker**, so the codespace may stop while you are actively typing into
-it. This is unresolved and is the first thing to test — see
-[Next session](#next-session).
+**Confirmed 2026-07-30: a mosh session over the tailnet is invisible to the
+idle tracker.** Not inferred — measured. A codespace with a 30-minute timeout
+was held open by a mosh session emitting a heartbeat every 20 s; each heartbeat
+is a round trip that crossed the tailnet and came back. The box stopped 44
+seconds after heartbeat #89, and `last_used_at` never moved off the value it
+had 32 minutes earlier. Polling the REST API does not count as activity either.
+
+So the codespace *will* stop while you are actively typing into it. There is no
+setting that fixes this and nothing worth building to work around it; the
+design already absorbs it:
+
+- `--idle-timeout 240m` at creation — the maximum, and create-only, so this is
+  the only chance to choose it
+- tmux keeps the work alive server-side; `claude --continue` resumes after a
+  stop
+- `client/up` offers to stop the codespace on exit, because the idle timer will
+  not do it when you actually want it
+
+The residual cost is a hard ceiling: a session dies at four hours no matter how
+busy it is. Know it; don't fight it.
 
 **Idle timeout is create-only.** `gh codespace edit` accepts only
 `--display-name` and `--machine`. You cannot raise it later for a long job.
 Range 5–240 min, default 30.
 
 **Rebuild vs. stop.** Stop/start keeps the whole disk including `/nix`. "Rebuild
-Container" wipes everything outside `/workspaces`, which is why `~/.claude` is
-symlinked into `/workspaces/.persist`.
+Container" wipes everything outside `/workspaces`, which is why `~/.claude` and
+`~/.claude.json` are symlinked into `/workspaces/.persist`. Verified by planting
+markers and rebuilding: the one in `.persist` survived, the one in `$HOME` did
+not, and PID 1's start time confirmed a real rebuild.
+
+Both halves of Claude's state must be persisted, or neither. `~/.claude` holds
+the OAuth credentials; `~/.claude.json` holds project trust, MCP config and
+session state. An earlier version symlinked only the directory, and a rebuild
+duly replaced `~/.claude.json` with an empty file while stranding the real one
+in `.persist` — leaving a codespace that was logged in but had forgotten every
+project.
 
 **Deletion** comes only after the retention period elapses *while stopped*
 (0–30 days). Nothing in `workspace/` is backed up — commit and push often.
@@ -347,90 +439,22 @@ change.
 Single-user install, flakes enabled. `direnv` is present, so `use flake` in a
 repo's `.envrc` works after one `direnv allow`.
 
-## Next session
+## What has been verified
 
-Test from the laptop first; leave the phone until the end.
+Tested end to end on 2026-07-30 against real codespaces, from a Linux client on
+the tailnet. Anything not in this list is inference, not evidence.
 
-**Done:** `.secrets/gh-token` holds a `gh auth login` OAuth token, scopes
-`repo, gist, read:org, codespace`, verified against `/user/codespaces`. OAuth app
-tokens *are* supported there — the docs line only rules out **fine-grained**
-PATs — so no classic PAT was needed, and `gh auth login` needs no visit to the
-settings UI beyond entering a device code.
-
-**Also done** (2026-07-28), never yet run against a real codespace: the
-Tailscale feature and `postStartCommand` in `devcontainer.json`,
-`.devcontainer/post-start.sh`, `mosh` added to `on-create.sh`, `client/up`, and
-`tailscale/acl.json` rewritten as a paste-whole policy.
-
-**Blocking on you:** paste [`tailscale/acl.json`](tailscale/acl.json) whole into
-<https://login.tailscale.com/admin/acls>. It is the only blocking item, and no
-auth keys are needed — authentication is interactive now.
-
-**Then, in order:**
-
-0. **Commit and push.** The codespace is built from the GitHub repo, not from a
-   local checkout, so none of the above takes effect until it is on `main`.
-
-1. **Create a throwaway to test against**, with a browser to hand. Idle timeout
-   is create-only, so a 5-minute one is the only way to answer the timeout
-   question in minutes rather than hours — and every other test runs on it too:
-
-   ```sh
-   gh codespace create -R teekuningas/codespace-meta --default-permissions \
-       --idle-timeout 5m --retention-period 1h -d throwaway
-   gh codespace ssh -R teekuningas/codespace-meta
-   # inside:
-   tailscale up --advertise-tags=tag:codespace --hostname=codespace-meta \
-                --ssh --accept-dns=false --accept-routes=false
-   ```
-
-2. **Verify it survives a restart** — `gh codespace stop`, then
-   `gh codespace ssh -- tailscale status`. This tests the two claims the design
-   rests on: that the feature's entrypoint re-runs on start, and that the
-   `tailscale-${devcontainerId}` volume preserves node identity.
-
-3. **ACL negative test** — `tailscale ping procyon-nixos` from inside must
-   *fail*. Confirms `tag:codespace` is genuinely default-denied outbound.
-
-4. **Client→codespace over the tailnet** —
-   `tailscale ssh vscode@codespace-meta` from the laptop.
-
-5. **Does mosh work over `tailscale ssh`?** Untested and load-bearing:
-   `client/up` defaults to `mosh --ssh="tailscale ssh"`. If mosh cannot use it
-   as a transport, the fallback is `CS_SSH=ssh` with openssh and a key — which
-   reintroduces exactly the phone-side key management Tailscale SSH was chosen
-   to avoid. Resolve early.
-
-6. **The idle-timeout experiment.** Still unresolved, still
-   architecture-deciding. Best run as: you hold a real mosh session open from
-   the laptop for ~10 minutes against a codespace created with
-   `--idle-timeout 5m`, while Claude polls
-   `gh api /user/codespaces/$NAME --jq .state` from the sandbox. That exercises
-   mosh itself rather than a proxy for it.
-   Survives → tailnet sessions count as activity. Dies → confirmed invisible,
-   and we design around it (240 min, `claude --continue` resumability, frequent
-   pushes).
-
-7. **Delete the throwaway, then create the keeper.** Delete first: two live
-   codespaces both advertising `--hostname=codespace-meta` collide, and MagicDNS
-   resolves that by silently naming the second one `codespace-meta-1`.
-
-   ```sh
-   gh codespace delete -c <throwaway-name>
-   gh codespace create -R teekuningas/codespace-meta --default-permissions \
-       --idle-timeout 240m --retention-period 720h
-   ```
-
-   Then authenticate Tailscale and `claude` once more. A new codespace means a
-   new `devcontainerId`, so a new volume and a fresh login — the accepted cost
-   of having no stored auth key. After this it should not recur.
-
-8. **Only then: the phone.** Termux + `gh` + `mosh` + `tailscale`, `gh auth
-   login` by device flow (no token to transfer), and `client/up` behind a
-   Termux:Widget button.
-
-**Headless creation gotcha:** `customizations.codespaces.repositories` triggers a
-browser authorization prompt on *create*. Start/stop never re-prompts, so this
-only bites on a cold re-create — another reason for 30-day retention. Use
-`gh codespace create --default-permissions` to stay headless while testing, at
-the cost of cross-repo access from `get`.
+| Claim | How it was checked |
+|---|---|
+| Devcontainer builds; `gh codespace ssh` works | Needs the `sshd` feature — see gotchas |
+| Tailscale comes up tagged | `tags=tag:codespace`, `BackendState=Running` |
+| Codespace cannot reach the tailnet | TCP to a listening port on another node drops (8 s); `github.com:443` connects in 17 ms |
+| Tailscale SSH accepts standard clients | `ssh -o BatchMode=yes` with no key |
+| mosh works over the tailnet | Real session, kernel-mode Tailscale, UDP 60001 |
+| Survives stop/start | Container restarted, `tailscaled` back in 3 s, same IP/hostname/tag, no re-login, ~20 s to reachable |
+| Cross-repo clone and push | `get docs`, then `push --dry-run` created `perm-probe` |
+| git identity is automatic | `teekuningas` / `erkkahe@gmail.com`, no secrets set |
+| Claude state persists correctly | Writes pass *through* the `.persist` symlinks |
+| Survives Rebuild Container | `$HOME` wiped (`.bashrc` recreated), `/workspaces/.persist` kept, Tailscale same IP/tag with no re-login |
+| Idle tracker ignores the tailnet | 89 heartbeats, stop 44 s after the last one, `last_used_at` frozen |
+| `client/up` end to end | Stopped codespace to live tmux over mosh in 65 s; stop-on-exit works |

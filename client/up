@@ -25,7 +25,12 @@ TIMEOUT=${CS_TIMEOUT:-300}
 KNOWN_HOSTS=${CS_KNOWN_HOSTS:-$HOME/.ssh/known_hosts.codespace}
 SSH=${CS_SSH:-ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$KNOWN_HOSTS}
 
-for c in gh tailscale mosh jq; do
+# Deliberately does NOT require the `tailscale` CLI or `jq`. On Android,
+# Tailscale is the system VPN app: Termux gets tailnet connectivity but has no
+# tailscaled socket, so anything shelling out to `tailscale` fails there. `gh`
+# has a jq built in (--json/-q), so jq is not needed either. Keeping this list
+# to gh+mosh+bash is what lets the same script run on the laptop and the phone.
+for c in gh mosh; do
   command -v "$c" >/dev/null || { echo "missing required command: $c" >&2; exit 1; }
 done
 
@@ -81,11 +86,16 @@ fi
 
 # Wait for the tailnet node, NOT for gh's notion of readiness: gh considers a
 # codespace ready once its ssh server answers, which happens before
-# postStartCommand has run. The node appearing proves tailscaled is actually up.
+# postStartCommand has run.
+#
+# Probe Tailscale SSH's port directly rather than asking the local tailscale
+# CLI for a peer list. It needs no CLI (so it works in Termux), and it is a
+# strictly stronger signal: it proves the node is up, reachable over the
+# tailnet, ACL-permitted from here, and actually serving SSH — which is the
+# thing mosh is about to need.
 echo "waiting for '$HOST' on the tailnet (up to ${TIMEOUT}s)..."
 deadline=$(( $(date +%s) + TIMEOUT ))
-until tailscale status --json |
-      jq -e --arg h "$HOST" 'any(.Peer[]?; .HostName == $h and .Online)' >/dev/null 2>&1; do
+until timeout 5 bash -c "cat < /dev/null > /dev/tcp/$HOST/22" 2>/dev/null; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     echo "timed out waiting for '$HOST'." >&2
     echo "Check from the control plane:  gh codespace ssh -c $name -- tailscale status" >&2

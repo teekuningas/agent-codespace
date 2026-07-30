@@ -4,14 +4,29 @@ set -euo pipefail
 
 mkdir -p workspace
 
-# Only /workspaces survives "Rebuild Container", so keep Claude's config there.
-PERSIST=/workspaces/.persist/.claude
+# Only /workspaces survives "Rebuild Container", so keep Claude's state there.
+#
+# Both halves must move together or not at all: ~/.claude holds the OAuth
+# credentials (.credentials.json), while ~/.claude.json holds project trust,
+# MCP config and session state. Persisting only the directory — as this script
+# used to — leaves you authenticated after a rebuild but with every project
+# forgotten, which looks like a broken install rather than lost state.
+#
+# Nothing here helps a delete/recreate (that wipes /workspaces too); it buys
+# exactly one scenario, Rebuild Container, which is the one we actually hit
+# whenever devcontainer.json changes.
+PERSIST=/workspaces/.persist
 mkdir -p "$PERSIST"
-if [ -e "$HOME/.claude" ] && [ ! -L "$HOME/.claude" ]; then
-  cp -a "$HOME/.claude/." "$PERSIST/" 2>/dev/null || true
-  rm -rf "$HOME/.claude"
-fi
-ln -sfn "$PERSIST" "$HOME/.claude"
+
+for item in .claude .claude.json; do
+  target="$PERSIST/$item"
+  # First run only: adopt whatever the image/installer left in $HOME.
+  if [ -e "$HOME/$item" ] && [ ! -L "$HOME/$item" ]; then
+    rm -rf "$target"
+    mv "$HOME/$item" "$target"
+  fi
+  ln -sfn "$target" "$HOME/$item"
+done
 
 git config --global init.defaultBranch main
 git config --global pull.rebase true

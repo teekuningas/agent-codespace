@@ -6,6 +6,18 @@
 # that is a one-time manual step per codespace (see README "Tailscale").
 set -uo pipefail
 
+# post-create symlinks these into /workspaces/.persist so they survive Rebuild
+# Container. A program that saves by writing a temp file and rename()ing it
+# over the target would replace the symlink with a regular file and silently
+# stop persisting — you would only find out after a rebuild, by being logged
+# out. Cheap to check, so check every start.
+for item in .claude .claude.json; do
+  if [ -e "$HOME/$item" ] && [ ! -L "$HOME/$item" ]; then
+    echo "WARNING: ~/$item is no longer a symlink into /workspaces/.persist;"
+    echo "  it will NOT survive Rebuild Container. Re-run post-create.sh."
+  fi
+done
+
 SOCK=/var/run/tailscale/tailscaled.sock
 
 # Reuse the feature's own start script rather than reimplementing the mknod,
