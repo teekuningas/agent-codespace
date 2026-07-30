@@ -45,8 +45,8 @@ maximum. See [Idle timeout](#idle-timeout).
 gh codespace ssh -R teekuningas/codespace-meta
 ```
 
-That finds the codespace, **starts it if stopped**, and connects. Roughly 3
-seconds when running, under a minute from cold.
+That finds the codespace, **starts it if stopped**, and connects — no codespace
+name needed. Measured: ~3 s when it is already running, ~20 s from stopped.
 
 Shells open in `workspace/`, which starts empty:
 
@@ -55,6 +55,10 @@ get pnb docs        # owner defaults to teekuningas
 get nixos/nixpkgs   # or give one explicitly
 get                 # list what is cloned
 ```
+
+`get` needs `GITHUB_TOKEN`, which Codespaces exports through the login shell.
+Interactive sessions have it; `gh codespace ssh -- <cmd>` does not, so scripted
+use needs `gh codespace ssh -- bash -lc '…'`.
 
 **Start long work inside `tmux`** (`tmux a`, or `tmux` if there is no session
 yet). This matters: if your connection dies, anything not inside a multiplexer
