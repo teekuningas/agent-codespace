@@ -10,6 +10,13 @@
       "upgradePackages": false
     },
     "ghcr.io/devcontainers/features/github-cli:1": {},
+    // Required, not optional. `gh codespace ssh` asks the Codespaces agent to
+    // start an sshd inside the container; mcr.microsoft.com/devcontainers/base
+    // ships without one, and Codespaces only injects sshd into its own default
+    // image. Without this, every gh-based control-plane operation — ssh, logs,
+    // cp — dies with "failed to start SSH server", which is also what blocks
+    // running `tailscale up` headlessly on a fresh codespace.
+    "ghcr.io/devcontainers/features/sshd:1": {},
     "ghcr.io/devcontainers/features/nix:1": {
       "multiUser": false,
       "extraNixConfig": "experimental-features = nix-command flakes"
