@@ -13,9 +13,17 @@ REPO=${CS_REPO:-teekuningas/codespace-meta}
 HOST=${CS_HOST:-codespace-meta}          # MagicDNS name, set by `tailscale up --hostname`
 SESSION=${CS_SESSION:-main}
 TIMEOUT=${CS_TIMEOUT:-300}
-# If `tailscale ssh` turns out not to work as mosh's transport, set
-# CS_SSH="ssh" and use openssh with a key instead. See README.
-SSH=${CS_SSH:-tailscale ssh}
+# Plain openssh, NOT `tailscale ssh`. Verified 2026-07-30: mosh needs the
+# peer's IP address to set up its UDP leg, and `tailscale ssh` tunnels through
+# a pipe to tailscaled, so mosh aborts with "Did not find remote IP address
+# (is SSH ProxyCommand disabled?)".
+#
+# This costs nothing: Tailscale SSH accepts standard SSH clients and
+# authenticates by tailnet identity, so there is still no key to manage on the
+# client. Host keys go in a dedicated file — the codespace's key changes
+# whenever it is recreated, and that must not poison your main known_hosts.
+KNOWN_HOSTS=${CS_KNOWN_HOSTS:-$HOME/.ssh/known_hosts.codespace}
+SSH=${CS_SSH:-ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$KNOWN_HOSTS}
 
 for c in gh tailscale mosh jq; do
   command -v "$c" >/dev/null || { echo "missing required command: $c" >&2; exit 1; }
@@ -48,10 +56,14 @@ Creating one is not automated here: Tailscale and Claude each authenticate
 interactively, once per codespace, so a create can never be one-tap. Do it
 from a machine with a browser:
 
-  gh codespace create -R $REPO
+  # -m is required: without a TTY, create otherwise dies asking for a machine.
+  gh codespace create -R $REPO -m basicLinux32gb
   gh codespace ssh -R $REPO
 
-  # then, inside the codespace:
+  # then, inside the codespace. The operator line is required once: tailscaled
+  # authorises by the caller's uid, so without it every unprivileged
+  # 'tailscale' call fails with "checkprefs access denied".
+  sudo tailscale set --operator=\$USER
   tailscale up --advertise-tags=tag:codespace --hostname=$HOST \\
                --ssh --accept-dns=false --accept-routes=false
   claude   # authenticate once; ~/.claude is persisted

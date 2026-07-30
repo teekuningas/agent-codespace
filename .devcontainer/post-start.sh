@@ -26,6 +26,14 @@ if [ ! -S "$SOCK" ]; then
   exit 0
 fi
 
+# tailscaled authorises clients by the calling uid, not by socket permissions —
+# the socket is 0666 (the feature runs it under umask 0) and unprivileged calls
+# still fail with "checkprefs access denied". Granting operator once per start
+# is what actually makes `tailscale up/status/ping` work as this user; it is
+# idempotent and cheap.
+sudo --non-interactive tailscale set --operator="$USER" 2>/dev/null ||
+  echo "WARNING: could not set tailscale operator; use 'sudo tailscale ...'"
+
 state=$(tailscale status --json 2>/dev/null | jq -r '.BackendState // "Unknown"')
 echo "tailscale: $state"
 

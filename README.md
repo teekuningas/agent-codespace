@@ -17,15 +17,19 @@ The repo serves two audiences: `.devcontainer/` runs *in* the codespace,
 
 ## Status
 
-The devcontainer works and is usable via `gh codespace ssh` from any machine
-with `gh`. Tailscale is now **wired in but never yet run**: the feature,
-`post-start.sh` and `client/up` all exist, and no codespace has been created
-against them.
+**Verified end to end on 2026-07-30**, against a real codespace, from a Linux
+client on the tailnet: the devcontainer builds, `gh codespace ssh` works,
+Tailscale comes up tagged, the ACL denies the codespace outbound tailnet
+access, and **mosh runs over the tailnet** — the one test the whole design
+rests on.
 
-Before any of it can work, the policy in
-[`tailscale/acl.json`](tailscale/acl.json) must be pasted into the Tailscale
-admin console — `--advertise-tags` fails without `tagOwners`, and Tailscale SSH
-is default-deny without the `ssh` block.
+The policy in [`tailscale/acl.json`](tailscale/acl.json) is pasted into the
+admin console and confirmed working: the node registers with
+`tags=tag:codespace`, which is only possible if `tagOwners` accepts it.
+
+Four things this README previously claimed turned out to be wrong; all are
+fixed in the config and corrected below. See
+[Verified facts and gotchas](#verified-facts-and-gotchas).
 
 Next session starts at [Next session](#next-session).
 
@@ -52,9 +56,13 @@ Set idle timeout and retention on the same page. Recommended: **idle timeout
 ## Use
 
 ```sh
-gh codespace create -r teekuningas/codespace-meta
+gh codespace create -R teekuningas/codespace-meta -m basicLinux32gb
 gh codespace ssh
 ```
+
+`-m` is not optional when there is no terminal — without it, `create` tries to
+prompt for a machine type and fails with `error getting machine type: ... no
+terminal`. That matters on the phone and in any script.
 
 Shells open in `workspace/`, which starts empty:
 
@@ -131,8 +139,17 @@ Therefore:
 - UDP 60000–61000 must reach the codespace — covered by the owner's `*:*` rule
 - Tailscale must run in **kernel mode** there; userspace networking cannot carry
   that UDP, which is why the feature's `capAdd` matters
-- whether `mosh --ssh="tailscale ssh"` works is an open question, because that
-  flag is precisely the one-time login mosh performs
+- **`mosh --ssh="tailscale ssh"` does not work** (resolved 2026-07-30). mosh
+  needs the peer's IP to set up the UDP leg, and `tailscale ssh` tunnels
+  through a pipe to tailscaled, so mosh aborts with `Did not find remote IP
+  address (is SSH ProxyCommand disabled?)`.
+
+  This turned out not to matter, because **Tailscale SSH accepts standard SSH
+  clients** and authenticates by tailnet identity. So plain
+  `mosh vscode@codespace-meta` works, and the feared fallback — openssh with a
+  key, reintroducing key management on the phone — is not needed. `client/up`
+  defaults to plain `ssh` with a dedicated `known_hosts.codespace`, since the
+  host key changes every time the codespace is recreated.
 
 **mosh and tmux compose; they don't overlap.** tmux is server-side — processes
 survive a disconnect. mosh is client-side — the connection survives roaming.
@@ -171,9 +188,14 @@ tailscale up --advertise-tags=tag:codespace --hostname=codespace-meta \
              --ssh --accept-dns=false --accept-routes=false
 ```
 
-No `sudo` needed — the feature starts `tailscaled` under `umask 0`, so the
-socket is world-writable. Add `--qr` for a scannable code when doing this from
-a phone.
+`sudo` **is** needed, unless the operator has been set. The socket really is
+world-writable (`srw-rw-rw-`, from the feature's `umask 0`) — but that is not
+what tailscaled checks. It authorises by the **calling process's uid**, so an
+unprivileged `tailscale up` fails with `Access denied: checkprefs access
+denied`. `post-start.sh` now runs `sudo tailscale set --operator=$USER` on
+every start, which is what makes unprivileged `tailscale up/status/ping` work;
+without it the status checks in `post-start.sh` and `.bashrc` silently degrade
+too. Add `--qr` for a scannable code when doing this from a phone.
 
 `--advertise-tags` works with interactive login because `tagOwners` lists
 `autogroup:admin` and you are an admin; the device registers as the tag and
@@ -200,6 +222,16 @@ the work:
 - `tag:codespace` appears as `src` in **no** rule → the codespace reaches
   nothing on the tailnet. The untrusted posture we want, for free. (ACLs govern
   tailnet traffic only; ordinary internet access is unaffected.)
+
+  Confirmed on the data plane: from inside the codespace, TCP to a listening
+  port on `procyon-nixos` hangs until timeout (packets dropped), while
+  `github.com:443` connects in 17 ms.
+
+  **Do not test this with `tailscale ping`** — it is a disco-level probe that
+  bypasses ACL filtering and answers `pong` even when every data packet is
+  denied. Testing that way reports a security failure that is not real. Use a
+  real TCP connection and watch the timing: dropped shows as a full timeout,
+  permitted-but-closed as an instant refusal.
 - `erkkahe@gmail.com → *:*` already covers inbound from your devices, including
   mosh's UDP 60000–61000 and any dev-server ports.
 
@@ -223,8 +255,23 @@ server in the codespace to them.
 
 ## Verified facts and gotchas
 
-Checked against current docs, the `gh` source, and Tailscale's feature source —
-several of these contradict what this README used to claim.
+Checked against current docs, the `gh` source, Tailscale's feature source, and
+— for everything dated 2026-07-30 — a real codespace. Several of these
+contradict what this README used to claim.
+
+**`gh codespace ssh` requires the `sshd` feature.** The base image
+(`mcr.microsoft.com/devcontainers/base`) ships no SSH server, and Codespaces
+only injects one into its own default image. Without
+`ghcr.io/devcontainers/features/sshd:1`, every gh control-plane operation —
+`ssh`, `logs`, `cp` — fails with `failed to start SSH server`, and `gh
+codespace logs` fails the same way, so you cannot even read the build log to
+diagnose it. This README previously claimed ssh worked; it never had, because
+no codespace had ever been created against this config.
+
+**`gh codespace ports` fails on a JSONC devcontainer.json** with `failed to
+convert json to standard json` — gh cannot parse the comments. Harmless here
+(Tailscale reaches ports directly) but it rules out `gh`-based port forwarding
+while the comments stay.
 
 **Idle timeout is the big risk.** The docs say terminal I/O resets the timer, but
 activity is detected **by a connected client**. GitHub staff, on this exact
