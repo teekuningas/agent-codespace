@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Per-codespace setup. Has the secrets and the extended GITHUB_TOKEN.
+# Per-codespace setup. Runs once, with the extended GITHUB_TOKEN available.
 set -euo pipefail
 
 mkdir -p workspace
 
-# Only /workspaces survives "Rebuild Container", so keep Claude's state there.
+# Only /workspaces survives "Rebuild Container", so Claude's state lives there.
 #
 # Both halves must move together or not at all: ~/.claude holds the OAuth
-# credentials (.credentials.json), while ~/.claude.json holds project trust,
-# MCP config and session state. Persisting only the directory — as this script
-# used to — leaves you authenticated after a rebuild but with every project
-# forgotten, which looks like a broken install rather than lost state.
+# credentials (.credentials.json), ~/.claude.json holds project trust, MCP
+# config and session state. Persisting only one leaves a codespace that is
+# logged in but has forgotten every project, which reads as a broken install
+# rather than as lost state.
 #
-# Nothing here helps a delete/recreate (that wipes /workspaces too); it buys
-# exactly one scenario, Rebuild Container, which is the one we actually hit
-# whenever devcontainer.json changes.
+# This buys exactly one scenario — Rebuild Container, which happens whenever
+# devcontainer.json changes. A delete/recreate wipes /workspaces too.
+#
+# Symlinking a file is only safe because Claude writes through the link rather
+# than replacing it with a rename(); verified, but worth re-checking if a
+# future version starts losing settings across rebuilds.
 PERSIST=/workspaces/.persist
 mkdir -p "$PERSIST"
 
@@ -28,18 +31,9 @@ for item in .claude .claude.json; do
   ln -sfn "$target" "$HOME/$item"
 done
 
+# Codespaces already sets user.name/user.email from the GitHub account, so
+# only the preferences it does not set belong here.
 git config --global init.defaultBranch main
 git config --global pull.rebase true
-if [ -n "${GIT_AUTHOR_NAME:-}" ]; then
-  git config --global user.name "$GIT_AUTHOR_NAME"
-fi
-if [ -n "${GIT_AUTHOR_EMAIL:-}" ]; then
-  git config --global user.email "$GIT_AUTHOR_EMAIL"
-fi
 
-if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]; then
-  echo "WARNING: no Claude credentials. Add a secret at"
-  echo "https://github.com/settings/codespaces and grant it to this repo."
-fi
-
-echo "Ready.  get pnb docs   then   tmux"
+echo "Ready.  get pnb docs"

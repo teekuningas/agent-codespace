@@ -3,11 +3,14 @@
 set -euo pipefail
 
 sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
-# mosh: the server half must live here, and it is the whole reason Tailscale
-# earns its place — it survives phone sleep and cell<->wifi roaming, which the
-# gh tunnel does not.
+# tmux: not used by any script here, but a disconnect kills whatever is not
+#   inside a multiplexer, so long work belongs in one. screen is not installed;
+#   swap it in if you prefer.
+# ripgrep, fd: what Claude reaches for to search a tree.
+# jq: for `gh api` output and general JSON.
+# direnv: `use flake` in a project's .envrc.
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-  tmux ripgrep fd-find jq direnv mosh
+  tmux ripgrep fd-find jq direnv
 sudo rm -rf /var/lib/apt/lists/*
 sudo ln -sf "$(command -v fdfind)" /usr/local/bin/fd
 
@@ -26,18 +29,9 @@ command -v direnv >/dev/null && eval "$(direnv hook bash)"
 if [ "$PWD" = "$HOME" ] || [ "$PWD" = /workspaces/codespace-meta ]; then
   cd /workspaces/codespace-meta/workspace 2>/dev/null || true
 fi
-# postStart's tailnet warning scrolls past in the creation log, so surface it
-# where it is actually read. Socket check first so this cannot hang a shell.
-if [ -S /var/run/tailscale/tailscaled.sock ] &&
-   [ "$(tailscale status --json 2>/dev/null | jq -r '.BackendState // ""')" = "NeedsLogin" ]; then
-  echo "tailscale: not logged in. See 'tailscale up' line in .devcontainer/post-start.sh"
-fi
 EOF
 fi
 
-cat > "$HOME/.tmux.conf" <<'EOF'
-set -g mouse on
-set -g history-limit 50000
-set -g default-terminal "screen-256color"
-set -g renumber-windows on
-EOF
+# No .tmux.conf, .vimrc or similar here. Personal config belongs in a dotfiles
+# repository (github.com/settings/codespaces), which Codespaces applies to
+# every codespace automatically, rather than being baked into this repo.
