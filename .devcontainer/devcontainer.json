@@ -1,5 +1,5 @@
 {
-  "name": "codespace-meta",
+  "name": "agent-codespace",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
 
   "features": {
@@ -46,6 +46,6 @@
   // Pinned because remoteEnv hardcodes this user's home.
   "remoteUser": "vscode",
   "remoteEnv": {
-    "PATH": "${containerEnv:PATH}:/home/vscode/.local/bin:/workspaces/codespace-meta/bin"
+    "PATH": "${containerEnv:PATH}:/home/vscode/.local/bin:/workspaces/agent-codespace/bin"
   }
 }

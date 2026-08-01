@@ -16,16 +16,16 @@ curl -fsSL https://claude.ai/install.sh | bash
 
 # Appended after the interactive-shell guard in the stock .bashrc, so this only
 # affects interactive shells.
-if ! grep -q 'codespace-meta' "$HOME/.bashrc" 2>/dev/null; then
+if ! grep -q 'agent-codespace' "$HOME/.bashrc" 2>/dev/null; then
   cat >> "$HOME/.bashrc" <<'EOF'
 
-# codespace-meta
-export PATH="$HOME/.local/bin:/workspaces/codespace-meta/bin:$PATH"
+# agent-codespace
+export PATH="$HOME/.local/bin:/workspaces/agent-codespace/bin:$PATH"
 . "$HOME/.nix-profile/etc/profile.d/nix.sh" 2>/dev/null || . /etc/profile.d/nix.sh 2>/dev/null || true
 command -v direnv >/dev/null && eval "$(direnv hook bash)"
 # Start in workspace/, but only when the shell opened at its default location.
-if [ "$PWD" = "$HOME" ] || [ "$PWD" = /workspaces/codespace-meta ]; then
-  cd /workspaces/codespace-meta/workspace 2>/dev/null || true
+if [ "$PWD" = "$HOME" ] || [ "$PWD" = /workspaces/agent-codespace ]; then
+  cd /workspaces/agent-codespace/workspace 2>/dev/null || true
 fi
 EOF
 fi

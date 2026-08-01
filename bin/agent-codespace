@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# agent-codespace                 create a fresh codespace and open a shell in it
+# agent-codespace --resume NAME   reconnect to one that already exists
+#
+# Runs on the client, not in the codespace. `gh` is the only dependency, which
+# is what lets this run unchanged in Termux.
+set -euo pipefail
+
+REPO=teekuningas/agent-codespace
+MACHINE=basicLinux32gb
+
+# Chosen at creation and NOT changeable afterwards. 240m is the maximum, but
+# this governs only how long a codespace you have walked away from keeps
+# billing — being connected already prevents a stop — and that is the dominant
+# cost of forgetting one. 60m costs a ~20 s restart on --resume, since
+# stop/start keeps the disk. What it breaks is detached long-running work: a
+# build left in tmux dies when the codespace stops.
+IDLE_TIMEOUT=60m
+
+# The only thing that ever cleans up, since a session is a new codespace and
+# nothing here deletes the old one. Sized to cover continuity within a single
+# few-hour session — reconnecting after a dropped connection or an overnight
+# gap — not multi-day work. Anything that needs to outlive that should be
+# pushed.
+RETENTION=24h
+
+usage() {
+  cat <<'EOF'
+usage: agent-codespace [--resume NAME]
+
+  (no args)       create a fresh codespace and open a shell in it
+  --resume NAME   reconnect to an existing codespace, starting it if stopped
+
+Everything else is plain gh, which needs no wrapping:
+
+  gh codespace list
+  gh codespace stop -c NAME
+  gh codespace delete -c NAME
+EOF
+}
+
+case "${1:-}" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+esac
+
+command -v gh >/dev/null 2>&1 || {
+  echo "agent-codespace: gh is not installed" >&2
+  exit 1
+}
+
+if [ "${1:-}" = "--resume" ]; then
+  [ $# -eq 2 ] || {
+    usage >&2
+    exit 1
+  }
+  # Auto-starts a stopped codespace and waits for it, so this is the only
+  # command needed either way.
+  exec gh codespace ssh -c "$2"
+fi
+
+[ $# -eq 0 ] || {
+  usage >&2
+  exit 1
+}
+
+# -m is required whenever there is no terminal: without it create tries to
+# prompt for a machine type and fails. The name lands on stdout, progress on
+# stderr, so the pipeline below picks up the name alone.
+if ! name=$(gh codespace create -R "$REPO" -m "$MACHINE" \
+  --idle-timeout "$IDLE_TIMEOUT" --retention-period "$RETENTION" |
+  tail -n1 | tr -d '[:space:]') || [ -z "$name" ]; then
+  cat >&2 <<'EOF'
+
+agent-codespace: no codespace name came back from create.
+
+If the output above holds an allow_permissions URL, authorize it in a browser
+and run this again unchanged. That grant is what lets `get` clone your other
+repos; it is remembered, so this is a one-off.
+EOF
+  exit 1
+fi
+
+cat <<EOF
+
+  created  $name
+  resume   agent-codespace --resume $name
+
+EOF
+
+exec gh codespace ssh -c "$name"

@@ -1,54 +1,51 @@
-# codespace-meta
+# agent-codespace
 
-A disposable dev sandbox for working from a phone: a GitHub Codespace with nix,
-unix tooling and Claude Code, into which you pull whichever repos you need.
+A poor man's [agent-sandbox](https://github.com/teekuningas/agent-sandbox): a
+disposable dev box with nix, unix tooling and Claude Code, into which you pull
+whichever repos you need. The isolation comes from being a GitHub Codespace
+rather than from a container built to be locked down, which makes it much
+simpler and lets it run from a phone.
+
+**A session is a codespace.** Every run creates a new one; nothing carries over
+from the last. Retention deletes them for you.
 
 ```
-/workspaces/codespace-meta/
-├── bin/get           clone repos into workspace/
-├── workspace/        where they land (gitignored, empty on a fresh codespace)
+/workspaces/agent-codespace/
+├── bin/agent-codespace   client-side launcher — the only thing you run locally
+├── bin/get               clone repos into workspace/, from inside the codespace
+├── workspace/            where they land (gitignored, empty on a fresh codespace)
 └── .devcontainer/
 ```
 
-There is no client-side software to install beyond `gh`. Reaching the codespace
-is one command from anywhere, including Termux on Android.
+## Install
 
-## Create
-
-Once, per codespace:
+`gh` is the only dependency, so there is nothing to build:
 
 ```sh
-gh codespace create -R teekuningas/codespace-meta -m basicLinux32gb \
-    --idle-timeout 240m --retention-period 720h
+git clone https://github.com/teekuningas/agent-codespace
+./agent-codespace/bin/agent-codespace
 ```
 
-`-m` is required whenever there is no terminal: without it `create` tries to
-prompt for a machine type and fails with `error getting machine type: … no
-terminal`.
+Put `bin/` on `PATH` if you would rather type `agent-codespace`. On a phone:
 
-The first ever create stops and prints an `allow_permissions` URL. Authorize it
-in a browser and re-run the command unchanged. That grant is what lets `get`
-clone your other repos and lets you and Claude push back to them; it is
-remembered, so later creates do not re-prompt. `--default-permissions` skips it
-at the cost of a codespace that can only see `codespace-meta`.
+```sh
+pkg install gh git
+gh auth login -h github.com -p https -s codespace --skip-ssh-key
+```
 
-Then run `claude` once inside and log in. Both the login and everything under
-`workspace/` survive stop/start and Rebuild Container.
-
-Choose the timeouts at creation — **`--idle-timeout` cannot be changed later**
-(`gh codespace edit` takes only `--display-name` and `--machine`). 240m is the
-maximum. See [Idle timeout](#idle-timeout).
+A device-code login means nothing has to be copied from another machine.
 
 ## Use
 
 ```sh
-gh codespace ssh -R teekuningas/codespace-meta
+agent-codespace                 # new codespace, drops you in a shell
+agent-codespace --resume NAME   # back into one that already exists
 ```
 
-That finds the codespace, **starts it if stopped**, and connects — no codespace
-name needed. Measured: ~3 s when it is already running, ~20 s from stopped.
+Creating prints the name and the exact command to get back in. Keep it if you
+plan to step away; otherwise ignore it and make a new one next time.
 
-Shells open in `workspace/`, which starts empty:
+You land in `workspace/`, which starts empty:
 
 ```sh
 get pnb docs          # owner defaults to teekuningas
@@ -56,50 +53,57 @@ get someone/theirs    # or give one explicitly
 get                   # list what is cloned
 ```
 
-`get` needs `GITHUB_TOKEN`, which Codespaces exports through the login shell.
-Interactive sessions have it; `gh codespace ssh -- <cmd>` does not, so scripted
-use needs `gh codespace ssh -- bash -lc '…'`.
-
-**Start long work inside `tmux`** (`tmux a`, or `tmux` if there is no session
-yet): if the connection dies, anything not inside a multiplexer dies with it.
-tmux is installed but nothing here assumes it; use `screen` if you prefer.
-
-Then run Claude inside that session. It can commit and push to any
+Then run `claude` (or whatever else) yourself. It can commit and push to any
 `teekuningas/*` repo; git identity is configured automatically from your GitHub
 account.
 
-When you are done, `gh codespace stop -R teekuningas/codespace-meta`. Billing
-runs while the codespace is up whether you are using it or not.
+The first ever create stops and prints an `allow_permissions` URL. Authorize it
+in a browser and run the command again unchanged — see
+[Repository access](#repository-access).
 
-## Phone (Termux)
+Everything else is plain `gh` and needs no wrapper:
 
 ```sh
-pkg install gh git
-gh auth login -h github.com -p https -s codespace --skip-ssh-key
-gh codespace ssh -R teekuningas/codespace-meta
+gh codespace list
+gh codespace stop -c NAME
+gh codespace delete -c NAME
 ```
 
-That is the whole setup. No SSH key, no VPN, no client script — `gh` tunnels
-the connection itself. A device-code login means nothing has to be copied from
-another machine.
+**Consider `tmux`** for long work. Nothing here enforces it, and it is not
+needed as often as it sounds: if the connection dies the codespace keeps
+running, so you `--resume` and pick up with `claude --continue`. What tmux buys
+is a command that was still running and a live scrollback — not survival of the
+session itself.
 
-If the codespace was reaped while you are phone-only, `create` needs a browser
-for the Claude login. Android handles that fine.
+## What does not survive
 
-## Personal config
+Nothing, by design. Each session is a fresh codespace, so:
 
-Dotfiles belong in a dotfiles repository, not in this repo: set one at
-<https://github.com/settings/codespaces> and Codespaces applies it to every
-codespace. That is the right home for `.tmux.conf`, shell aliases and the like.
+- **You log into Claude every session.** There is no shortcut in place yet;
+  Codespaces user secrets are the obvious fix if it gets old.
+- **Work exists only until retention reaps it.** Nothing in `workspace/` is
+  backed up. Commit and push — this is a requirement, not a habit.
+- Dotfiles are the one exception, and they need no machinery here: set a
+  dotfiles repository at <https://github.com/settings/codespaces> and Codespaces
+  applies it to every codespace. That is the right home for `.tmux.conf`, shell
+  aliases and the like.
 
 ## How it works
 
 ### One plane, not two
 
 `gh` is both the control plane and the data plane: it finds, creates, starts,
-stops and connects. `gh codespace ssh` auto-starts a stopped codespace (it
-detects `CodespaceStateShutdown` and calls `StartCodespace`, polling until
-ready), so waking and connecting are the same command.
+stops and connects. The launcher only wraps `create` — four flags, one of them
+irreversible — and `ssh -c`, so both paths end in the same place. Everything
+else is left as raw `gh`, which already does the right thing.
+
+`gh codespace ssh -c NAME` auto-starts a stopped codespace (it detects
+`CodespaceStateShutdown` and calls `StartCodespace`, polling until ready), so
+waking and connecting are the same command. Measured: ~3 s when it is already
+running, ~20 s from stopped.
+
+Addressing by name with `-c` rather than by repo with `-R` is what lets several
+codespaces exist at once without `gh` stopping to ask which one you meant.
 
 The connection is a tunnel through GitHub's infrastructure to an `sshd` inside
 the container. That `sshd` comes from the `sshd` feature and is **required**:
@@ -107,6 +111,28 @@ the base image ships without one, and Codespaces only injects an SSH server
 into its own default image. Without it every `gh` operation — `ssh`, `logs`,
 `cp` — fails with `failed to start SSH server`, including `gh codespace logs`,
 so you cannot even read the build log to find out why.
+
+### Repository access
+
+By default a codespace's `GITHUB_TOKEN` reaches only the repo it was created
+from. `customizations.codespaces.repositories` in `devcontainer.json` extends it
+to `teekuningas/*` with `contents`, `pull_requests` and `issues` write — which
+is what lets `get` clone your other repos and lets you and Claude push back.
+
+Approving it is a one-off browser step at first create; the grant is remembered.
+Editing that block invalidates it and re-prompts, and only applies to codespaces
+created afterwards.
+
+Two things about the shape of it:
+
+- The permissions are fixed when the codespace is created. There is no way to
+  widen them on a running one, so there is no "elevate when needed".
+- They are repo-scoped, with no branch granularity — `contents: write` means
+  every branch. If you want an agent kept off a default branch, that is a
+  **ruleset on the target repo**, not something expressible here.
+
+`administration` is deliberately not granted, so the token cannot edit the
+rulesets that constrain it.
 
 ### Idle timeout
 
@@ -119,40 +145,41 @@ Two consequences:
 
 - A codespace you are connected to will not stop under you.
 - One you have disconnected from stops after the timeout, whatever is still
-  running inside it. Design for that: commit and push often, and rely on
-  `claude --continue` to resume after a stop.
+  running inside it.
 
-The ceiling is 240 minutes and it is chosen at creation, so take the maximum.
+The ceiling is 240 minutes and it is chosen at creation — **`--idle-timeout`
+cannot be changed later** (`gh codespace edit` takes only `--display-name` and
+`--machine`). The launcher sets **60m**, not the maximum.
 
-### What survives what
+The maximum made sense when a codespace was long-lived and you wanted it to
+survive your absence. One codespace per session inverts that: you are connected
+while working, and being connected already prevents a stop, so the timeout
+governs only how long one you have *walked away from* keeps billing — which is
+the dominant cost of forgetting it. 60m costs a ~20 s restart on `--resume`,
+since stop/start keeps the disk. What it breaks is detached long-running work:
+a build left in tmux dies when the codespace stops.
 
-| | `workspace/`, `.persist` | `$HOME` | Claude login |
-|---|---|---|---|
-| Stop → start | kept | kept | kept |
-| Rebuild Container | kept | **wiped** | kept, via `.persist` |
-| Delete / retention reap | gone | gone | gone |
-
-`~/.claude` and `~/.claude.json` are symlinked into `/workspaces/.persist`
-because only `/workspaces` survives a rebuild. Both must be persisted or
-neither: the first holds the OAuth credentials, the second holds project trust,
-MCP config and session state.
-
-Nothing in `workspace/` is backed up. Commit and push.
-
-### Cost
+### Cost and retention
 
 2-core $0.18/h, 4-core $0.36/h, storage $0.07/GB-month. Free accounts include
 120 core-hours + 15 GB-month; Pro 180 + 20. The allowance is **core-hours**, so
 120 is 60 real hours on 2-core and 30 on 4-core.
 
-You are billed while it runs, used or not, so the dominant cost is forgetting to
-stop it. Storage is billed while the codespace exists, including while stopped:
-a nix-laden codespace at ~20 GB is about $0.35/month over the free tier, which
-is why 30-day retention is the right choice — a cold rebuild costs minutes,
-keeping it costs pennies.
+Because nothing deletes the old codespace, `--retention-period` is the cleanup.
+It is set to 24h: enough to cover continuity within one few-hour session —
+reconnecting after a dropped connection, or picking up the next morning — and
+not meant for multi-day work, which should be pushed instead.
 
-No prebuild, deliberately: it would cut cold boot to under a minute but costs
-storage permanently, trading the abundant resource for the scarce one.
+Retention only starts counting once a codespace has **stopped**, so a forgotten
+one costs at most 1 hour of compute (the idle timeout) and then 24 hours of
+storage at ~20 GB — $0.18 + $0.05. The idle timeout still dominates, which is
+why it is 60m rather than the 240m maximum; `gh codespace stop -c NAME` when
+you know you are done trims even that.
+
+No prebuild — but this is worth revisiting. It would cut cold boot to under a
+minute at the cost of permanent storage, a bad trade when a codespace was
+long-lived and creation was rare. Creating one per session inverts that, and
+the 3-5 minutes of apt, nix and Claude installer is now paid every time.
 
 ### Nix
 
@@ -160,13 +187,22 @@ Single-user install, flakes enabled. `direnv` is present, so `use flake` in a
 repo's `.envrc` works after one `direnv allow`. Language toolchains belong in
 each project's flake, not in this image.
 
+### From the browser
+
+Creating a codespace at github.com works and gives the same environment —
+everything that makes it functional lives in `devcontainer.json` and the create
+scripts, and the launcher only ever does control-plane work. What you lose is
+the flags: machine type, idle timeout and retention fall back to your account
+defaults at <https://github.com/settings/codespaces>, and those cannot be pinned
+per repository on a personal account. Fine as a fallback, not the normal path.
+
 ## If you ever want roaming: mosh over Tailscale
 
 This design deliberately has no VPN. The one thing it cannot do is survive a
 network change: a phone that sleeps, or moves wifi↔cell, drops the connection,
-and you reconnect and `tmux a`. If that becomes annoying enough, mosh fixes it —
-but mosh needs UDP to the container, which GitHub's tunnel cannot carry, so it
-requires Tailscale underneath. What that costs, so the trade is clear:
+and you `--resume`. If that becomes annoying enough, mosh fixes it — but mosh
+needs UDP to the container, which GitHub's tunnel cannot carry, so it requires
+Tailscale underneath. What that costs, so the trade is clear:
 
 - The Tailscale devcontainer feature, running in **kernel mode**
   (`capAdd NET_ADMIN/NET_RAW/MKNOD`, `/dev/net/tun`) — userspace networking
@@ -179,8 +215,9 @@ requires Tailscale underneath. What that costs, so the trade is clear:
   this also needs `sudo tailscale set --operator=$USER` first.
 - Deleting a codespace does **not** delete its tailnet node. The stale node
   keeps the hostname forever (tagged devices never expire), so the next
-  codespace silently becomes `codespace-meta-1` and anything using the old name
-  hangs against a dead host. Codespace and node must be deleted as a pair.
+  codespace silently becomes `agent-codespace-1` and anything using the old name
+  hangs against a dead host. Codespace and node must be deleted as a pair —
+  which is considerably worse now that a session is a codespace.
 - **Your codespace stops while you are working.** Tailnet traffic never touches
   GitHub's infrastructure, so GitHub cannot see it: a mosh session with 89
   heartbeats over 30 minutes did not delay the idle stop by one second, while a
