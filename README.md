@@ -1,13 +1,21 @@
 # agent-codespace
 
-A poor man's [agent-sandbox](https://github.com/teekuningas/agent-sandbox): a
-disposable dev box with nix, unix tooling and Claude Code, into which you pull
-whichever repos you need. The isolation comes from being a GitHub Codespace
-rather than from a container built to be locked down, which makes it much
-simpler and lets it run from a phone.
+A disposable dev box with nix, unix tooling and Claude Code, into which you
+pull whichever repos you need. The isolation comes from being a GitHub
+Codespace rather than from a container built to be locked down.
 
-**A session is a codespace.** Every run creates a new one; nothing carries over
-from the last. Retention deletes them for you.
+It is [agent-sandbox](https://github.com/datakurre/agent-sandbox)'s trade taken
+the other way round. There, rootless podman confines an agent on *your*
+machine: your repo is bind-mounted, your ssh and gpg agents are forwarded
+through sockets, and the security question is which of those you let it pierce.
+Here there is no host to protect — the box is GitHub's, repos are cloned rather
+than mounted, and the only capability in play is a `GITHUB_TOKEN` scoped to
+`teekuningas/*`. What that buys is a client requirement of `gh` and nothing
+else, so it runs from a phone, which podman and nix structurally cannot. What
+it costs is money per hour and the certainty that unpushed work is gone.
+
+**A session is a codespace.** Within one you reattach freely; across them
+nothing carries over. Retention deletes them for you.
 
 ```
 /workspaces/agent-codespace/
@@ -19,31 +27,69 @@ from the last. Retention deletes them for you.
 
 ## Install
 
-`gh` is the only dependency, so there is nothing to build:
+`gh` is the only dependency and there is nothing to build, so every channel
+ships the same script and differs only in who puts it on your `PATH`.
+
+**With nix**, the same one-liner shape as agent-sandbox:
 
 ```sh
+nix profile add github:teekuningas/agent-codespace   # or: nix run github:…
+```
+
+The flake wraps the script with `gh` on its own `PATH`, so this is the one
+route that needs nothing else installed.
+
+**On a phone**, where there is no nix:
+
+```sh
+pkg install gh git
 git clone https://github.com/teekuningas/agent-codespace
 ./agent-codespace/bin/agent-codespace
 ```
 
-Put `bin/` on `PATH` if you would rather type `agent-codespace`. On a phone:
+which is also the escape hatch anywhere else, and needs no packaging at all.
 
-```sh
-pkg install gh git
-gh auth login -h github.com -p https -s codespace --skip-ssh-key
-```
+> **Planned:** `gh extension install` is the better phone answer — `gh` is
+> already the only dependency, so its own extension mechanism is the natural
+> package manager: one command, no clone, no `PATH` editing, and
+> `gh extension upgrade --all` for updates. It costs one rename, since an
+> extension repo must be named `gh-agent-codespace` and carry an executable of
+> that name at its root.
 
-A device-code login means nothing has to be copied from another machine.
+Any of them will offer to log you in on first use, including asking for the
+`codespace` scope that a plain `gh auth login` leaves out. It is a device-code
+login, so nothing has to be copied from another machine.
+
+Four settings are read from the environment, for a wrapper or an alias that
+wants different defaults: `AGENT_CODESPACE_REPO`, `_MACHINE`, `_IDLE_TIMEOUT`
+and `_RETENTION`.
 
 ## Use
 
 ```sh
-agent-codespace                 # new codespace, drops you in a shell
-agent-codespace --resume NAME   # back into one that already exists
+agent-codespace       # attach to what you have; create one if you have none
 ```
 
-Creating prints the name and the exact command to get back in. Keep it if you
-plan to step away; otherwise ignore it and make a new one next time.
+That is the whole normal path — it is the same command whether this is the
+start of a session or a reconnect after your phone slept, and it never asks you
+to know a codespace name. With more than one alive you get a numbered menu;
+with exactly one it just goes.
+
+The rest exists for when you mean something specific:
+
+```sh
+agent-codespace new     # always fresh, even if one is alive
+agent-codespace ls      # what exists, with state and how long since you used it
+agent-codespace stop    # free the compute now; the disk survives
+agent-codespace rm      # delete for good
+```
+
+`stop`, `rm` and `resume` take an optional name and otherwise offer the same
+menu, so nothing here ever needs `shiny-memory-9x79666v5429ppx` typed out.
+
+If you are not logged in, or your token predates this and lacks the `codespace`
+scope, the first command that needs it says so and runs the login for you — a
+device code, which works the same on a desktop and a phone.
 
 You land in `workspace/`, which starts empty:
 
@@ -61,19 +107,20 @@ The first ever create stops and prints an `allow_permissions` URL. Authorize it
 in a browser and run the command again unchanged — see
 [Repository access](#repository-access).
 
-Everything else is plain `gh` and needs no wrapper:
+Plain `gh` remains underneath all of it, for anything the launcher does not
+cover:
 
 ```sh
 gh codespace list
-gh codespace stop -c NAME
-gh codespace delete -c NAME
+gh codespace ports forward 3000:3000 -c NAME
+gh codespace cp -c NAME remote:file .
 ```
 
 **Consider `tmux`** for long work. Nothing here enforces it, and it is not
 needed as often as it sounds: if the connection dies the codespace keeps
-running, so you `--resume` and pick up with `claude --continue`. What tmux buys
-is a command that was still running and a live scrollback — not survival of the
-session itself.
+running, so you re-run `agent-codespace` and pick up with `claude --continue`.
+What tmux buys is a command that was still running and a live scrollback — not
+survival of the session itself.
 
 ## What does not survive
 
@@ -93,9 +140,21 @@ Nothing, by design. Each session is a fresh codespace, so:
 ### One plane, not two
 
 `gh` is both the control plane and the data plane: it finds, creates, starts,
-stops and connects. The launcher only wraps `create` — four flags, one of them
-irreversible — and `ssh -c`, so both paths end in the same place. Everything
-else is left as raw `gh`, which already does the right thing.
+stops and connects. The launcher adds no plane of its own — every command is a
+`gh` call underneath, and dropping the launcher costs you convenience, not
+capability.
+
+What it does add is that **you never type or copy a codespace name.** Names are
+generated and unguessable, so raw `gh` means reading one off a list and
+retyping it into the next command — tolerable on a desktop, miserable on a
+phone. Every command therefore takes a number off a menu instead, and the
+no-argument default guesses the case that is true nearly always: the codespace
+you want is the one you last used. Retention deletes yesterday's, so the list
+is short by construction.
+
+Two flags' worth of judgement stay hidden on purpose: `--idle-timeout` and
+`--retention-period` are irreversible at create, and are chosen below rather
+than exposed.
 
 `gh codespace ssh -c NAME` auto-starts a stopped codespace (it detects
 `CodespaceStateShutdown` and calls `StartCodespace`, polling until ready), so
@@ -155,7 +214,7 @@ The maximum made sense when a codespace was long-lived and you wanted it to
 survive your absence. One codespace per session inverts that: you are connected
 while working, and being connected already prevents a stop, so the timeout
 governs only how long one you have *walked away from* keeps billing — which is
-the dominant cost of forgetting it. 60m costs a ~20 s restart on `--resume`,
+the dominant cost of forgetting it. 60m costs a ~20 s restart when you reattach,
 since stop/start keeps the disk. What it breaks is detached long-running work:
 a build left in tmux dies when the codespace stops.
 
@@ -173,13 +232,39 @@ not meant for multi-day work, which should be pushed instead.
 Retention only starts counting once a codespace has **stopped**, so a forgotten
 one costs at most 1 hour of compute (the idle timeout) and then 24 hours of
 storage at ~20 GB — $0.18 + $0.05. The idle timeout still dominates, which is
-why it is 60m rather than the 240m maximum; `gh codespace stop -c NAME` when
-you know you are done trims even that.
+why it is 60m rather than the 240m maximum; `agent-codespace stop` when you
+know you are done trims even that.
 
-No prebuild — but this is worth revisiting. It would cut cold boot to under a
-minute at the cost of permanent storage, a bad trade when a codespace was
-long-lived and creation was rare. Creating one per session inverts that, and
-the 3-5 minutes of apt, nix and Claude installer is now paid every time.
+### Cold boot
+
+Creating pays 3-5 minutes of apt, nix and the Claude installer, every time.
+Three ways out, cheapest first:
+
+**Reattach instead of recreating.** `stop` keeps the disk, so coming back is
+~20 s against 3-5 minutes. This is what the no-argument default already does,
+and it costs nothing — which makes the other two worth it only if you genuinely
+want fresh boxes rather than one that lasts the day. Raise `RETENTION` if you
+want that to span more than one.
+
+**A prebaked image.** A workflow running `devcontainer build --push` bakes the
+features into an image on `ghcr.io`, and `devcontainer.json` points `image` at
+it, collapsing create to a pull. On a public repo both the Actions minutes and
+the GHCR storage are free, which makes this strictly cheaper than the next
+option.
+
+**GitHub prebuilds.** Built with Actions minutes — free on a public repo,
+billed against the included 2 000/3 000 on a private one — but the template's
+storage counts against the same Codespaces allowance the codespaces use
+(15 GB-month Free, 20 Pro), continuously rather than only while a codespace
+exists. At 5-15 GB for this image that is most of the allowance. **Restrict it
+to one region**: the default is to build in every region, each billed
+separately.
+
+Worth measuring which of apt, nix and the Claude installer actually dominates
+before choosing — only the image approach fixes the nix feature.
+
+Not worth it: a bigger machine. 4-core halves the setup but doubles the rate
+for the whole session, to save two minutes once.
 
 ### Nix
 
@@ -200,7 +285,7 @@ per repository on a personal account. Fine as a fallback, not the normal path.
 
 This design deliberately has no VPN. The one thing it cannot do is survive a
 network change: a phone that sleeps, or moves wifi↔cell, drops the connection,
-and you `--resume`. If that becomes annoying enough, mosh fixes it — but mosh
+and you reattach. If that becomes annoying enough, mosh fixes it — but mosh
 needs UDP to the container, which GitHub's tunnel cannot carry, so it requires
 Tailscale underneath. What that costs, so the trade is clear:
 
