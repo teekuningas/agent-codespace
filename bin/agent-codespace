@@ -1,83 +1,112 @@
 #!/usr/bin/env bash
-# agent-codespace          pick up where you left off, or start fresh
-# agent-codespace new      always a fresh one
-# agent-codespace ls|resume|stop|rm [NAME]
-#
-# Runs on the client, not in the codespace. `gh` is the only dependency, which
-# is what lets this run unchanged in Termux.
+# Create and attach to disposable agent codespaces. Runs on the client, not in
+# the codespace; `gh` is the only dependency, which is what lets it run in
+# Termux. Rationale and internals: docs/README.md.
 set -euo pipefail
 
-# Overridable so a packaged build — a nix wrapper, a shell alias — can set its
-# own defaults without patching the script. Nothing here reads a config file:
-# there are four knobs and the environment already is one.
-REPO=${AGENT_CODESPACE_REPO:-teekuningas/agent-codespace}
-MACHINE=${AGENT_CODESPACE_MACHINE:-basicLinux32gb}
-
-# Chosen at creation and NOT changeable afterwards. 240m is the maximum, but
-# this governs only how long a codespace you have walked away from keeps
-# billing — being connected already prevents a stop — and that is the dominant
-# cost of forgetting one. 60m costs a ~20 s restart on resume, since stop/start
-# keeps the disk. What it breaks is detached long-running work: a build left in
-# tmux dies when the codespace stops.
-IDLE_TIMEOUT=${AGENT_CODESPACE_IDLE_TIMEOUT:-60m}
-
-# The only thing that ever cleans up, since nothing here deletes the old
-# codespace. Sized to cover continuity within a single few-hour session —
-# reconnecting after a dropped connection or an overnight gap — not multi-day
-# work. Anything that needs to outlive that should be pushed.
-RETENTION=${AGENT_CODESPACE_RETENTION:-24h}
+# Defaults. Every one is a flag, so a wrapper can prepend its own with
+# makeWrapper's --add-flags and still leave it overridable for a single run.
+REPO=teekuningas/agent-codespace
+MACHINE=basicLinux32gb
+IDLE_TIMEOUT=60m # fixed at create, and not changeable afterwards
+RETENTION=24h    # starts counting only once a codespace has stopped
 
 usage() {
-  cat <<'EOF'
-usage: agent-codespace [command] [NAME]
+  cat <<EOF
+usage: agent-codespace [options] [command] [NAME]
 
-  (no args)    attach to an existing codespace, or create one if there are none
-  new          create a fresh codespace and open a shell in it
-  ls           list codespaces for this repo
-  resume       attach; picks for you when there is only one
-  stop         stop a codespace (frees compute; the disk survives)
-  rm           delete a codespace for good
+  (none)   attach to a codespace, creating one if there are none
+  new      create a fresh one even if others exist
+  ls       list them, most recently used first
+  resume   attach to one
+  stop     stop one — frees compute, keeps the disk
+  rm       delete one for good
 
-NAME is optional everywhere: leave it off and you get a numbered menu, which
-beats typing shiny-memory-9x79666v5429ppx on a phone.
+NAME is optional everywhere; without it you get a numbered menu.
+
+options, showing the defaults this build was wrapped with:
+
+  --repo OWNER/NAME          $REPO
+  --machine TYPE             $MACHINE
+  --idle-timeout DURATION    $IDLE_TIMEOUT
+  --retention DURATION       $RETENTION
+
+--idle-timeout and --retention apply only to codespaces created afterwards;
+neither can be changed on one that already exists.
 EOF
 }
 
-# --- prerequisites ----------------------------------------------------------
-
-ensure_gh() {
-  command -v gh >/dev/null 2>&1 || {
-    echo "agent-codespace: gh is not installed" >&2
-    exit 1
-  }
+die() {
+  echo "agent-codespace: $*" >&2
+  exit 1
 }
 
-# A plain `gh auth login` grants repo/gist/read:org and nothing else, so the
-# first sign of a missing 'codespace' scope would otherwise be a create that
-# fails. Ask for it up front instead — both paths are one interactive prompt.
+# --- options ----------------------------------------------------------------
+
+# Parsed before the command so that prepended flags land in front of it, and
+# last-wins so a per-run flag beats a wrapped one.
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --repo | --machine | --idle-timeout | --retention)
+    [ $# -ge 2 ] || die "$1 needs a value"
+    case "$1" in
+    --repo) REPO=$2 ;;
+    --machine) MACHINE=$2 ;;
+    --idle-timeout) IDLE_TIMEOUT=$2 ;;
+    --retention) RETENTION=$2 ;;
+    esac
+    shift 2
+    ;;
+  --repo=* | --machine=* | --idle-timeout=* | --retention=*)
+    case "$1" in
+    --repo=*) REPO=${1#*=} ;;
+    --machine=*) MACHINE=${1#*=} ;;
+    --idle-timeout=*) IDLE_TIMEOUT=${1#*=} ;;
+    --retention=*) RETENTION=${1#*=} ;;
+    esac
+    shift
+    ;;
+  -h | --help | help)
+    usage
+    exit 0
+    ;;
+  --)
+    shift
+    break
+    ;;
+  -*) die "unknown option: $1" ;;
+  *) break ;;
+  esac
+done
+
+cmd="${1:-}"
+[ $# -gt 0 ] && shift || true
+
+# --- prerequisites ----------------------------------------------------------
+
+command -v gh >/dev/null 2>&1 || die "gh is not installed"
+
+# A plain `gh auth login` grants repo/gist/read:org and nothing else, so a
+# missing 'codespace' scope would otherwise surface as a failing create.
 ensure_auth() {
   local status
   if ! status=$(gh auth status -h github.com 2>&1); then
     echo "Not logged in to GitHub."
     echo
-    # No -w: gh's default flow prints a device code, which works on a phone
-    # and a desktop alike. No SSH key is needed — the tunnel is gh's own.
+    # gh's default flow prints a device code, which works on a phone and a
+    # desktop alike. No SSH key is needed; the tunnel is gh's own.
     gh auth login -h github.com -p https -s codespace --skip-ssh-key
     echo
     return
   fi
-
   case "$(printf '%s\n' "$status" | grep -i 'token scopes' || true)" in
   *codespace*) ;;
   *)
     echo "Your token has no 'codespace' scope, which creating one needs."
     echo
-    gh auth refresh -h github.com -s codespace || {
-      echo >&2
-      echo "agent-codespace: could not add the scope. If you authenticated" >&2
-      echo "with GH_TOKEN or a PAT, reissue it with 'codespace' included." >&2
-      exit 1
-    }
+    gh auth refresh -h github.com -s codespace ||
+      die "could not add the scope; if you authenticated with GH_TOKEN or a
+                 PAT, reissue it with 'codespace' included"
     echo
     ;;
   esac
@@ -85,16 +114,14 @@ ensure_auth() {
 
 # --- codespaces -------------------------------------------------------------
 
-# name<TAB>state<TAB>lastUsedAt, one per line, newest use first. Empty when
-# there are none, which is a normal state and not an error.
+# name<TAB>state<TAB>lastUsedAt, newest first. Empty output is a normal state.
 list_raw() {
   gh codespace list --repo "$REPO" \
     --json name,state,lastUsedAt \
     --jq 'sort_by(.lastUsedAt) | reverse | .[] | [.name, .state, .lastUsedAt] | @tsv'
 }
 
-# "4m", "3h", "2d" — a bare timestamp says nothing about which one you were
-# just using. Falls back to the raw date if this date(1) cannot parse ISO.
+# Falls back to the bare date if this date(1) cannot parse ISO.
 ago() {
   local iso="$1" then now d
   then=$(date -d "$iso" +%s 2>/dev/null) || {
@@ -127,15 +154,12 @@ show_list() {
   done <<<"$rows"
 }
 
-# Echoes a chosen name on stdout; everything the user sees goes to stderr so
-# the caller can capture it. Selecting is by number, never by typing a name.
+# Echoes the chosen name on stdout; the menu goes to stderr so the caller can
+# capture the one without the other.
 pick() {
   local prompt="$1" rows count name choice
   rows=$(list_raw)
-  [ -n "$rows" ] || {
-    echo "agent-codespace: no codespaces for $REPO" >&2
-    exit 1
-  }
+  [ -n "$rows" ] || die "no codespaces for $REPO"
   count=$(printf '%s\n' "$rows" | wc -l)
 
   if [ "$count" -eq 1 ]; then
@@ -150,12 +174,8 @@ pick() {
     printf '%s [1-%d, q]: ' "$prompt" "$count"
   } >&2
   # Command substitution captures stdout, not stdin, so this still reads the
-  # terminal when the caller is doing name=$(pick ...).
-  read -r choice || {
-    echo >&2
-    echo "agent-codespace: nothing to read a choice from; pass a name." >&2
-    exit 1
-  }
+  # terminal under name=$(pick ...).
+  read -r choice || die "nothing to read a choice from; pass a name"
 
   case "$choice" in
   q | Q | "") exit 0 ;;
@@ -168,15 +188,14 @@ pick() {
     fi
     ;;
   esac
-  echo "agent-codespace: not a choice: $choice" >&2
-  exit 1
+  die "not a choice: $choice"
 }
 
 create() {
   local name
-  # -m is required whenever there is no terminal: without it create tries to
-  # prompt for a machine type and fails. The name lands on stdout, progress on
-  # stderr, so the pipeline below picks up the name alone.
+  # -m is required whenever there is no terminal, or create tries to prompt for
+  # a machine type and fails. The name lands on stdout and progress on stderr,
+  # so this picks up the name alone.
   if ! name=$(gh codespace create -R "$REPO" -m "$MACHINE" \
     --idle-timeout "$IDLE_TIMEOUT" --retention-period "$RETENTION" |
     tail -n1 | tr -d '[:space:]') || [ -z "$name" ]; then
@@ -191,8 +210,6 @@ EOF
     exit 1
   fi
 
-  # Creating pays for apt, nix and the Claude installer every time — minutes,
-  # not seconds. Say so, so a long wait does not read as a hang.
   cat <<EOF
 
   created  $name
@@ -204,30 +221,24 @@ EOF
   attach "$name"
 }
 
-# Auto-starts a stopped codespace and waits for it, so this is the only command
-# needed either way.
+# Auto-starts a stopped codespace and waits for it, so one command covers both.
 attach() { exec gh codespace ssh -c "$1"; }
 
 # --- dispatch ---------------------------------------------------------------
 
-cmd="${1:-}"
-[ $# -gt 0 ] && shift || true
-
+# Reject a bad command before ensure_auth, so a typo cannot drag you through an
+# interactive login only to fail afterwards.
 case "$cmd" in
--h | --help | help)
-  usage
-  exit 0
-  ;;
+"" | new | create | ls | list | resume | attach | stop | rm | delete) ;;
+*) die "unknown command: $cmd (try --help)" ;;
 esac
 
-ensure_gh
 ensure_auth
 
 case "$cmd" in
 "")
-  # The default is "carry on", because within a session that is what you almost
-  # always mean: retention already deletes yesterday's, so whatever is listed is
-  # from today. Nothing to resume is the only case that creates silently.
+  # Retention has already deleted yesterday's, so anything listed is from
+  # today and is almost certainly what you meant to carry on with.
   if [ -z "$(list_raw)" ]; then
     echo "No codespace yet — creating one."
     create
@@ -235,38 +246,20 @@ case "$cmd" in
     attach "$(pick 'resume which')"
   fi
   ;;
-
-new | create)
-  create
-  ;;
-
+new | create) create ;;
 ls | list)
   echo
   show_list
   echo
   ;;
-
-resume | attach | --resume)
-  attach "${1:-$(pick 'resume which')}"
-  ;;
-
-stop)
-  name="${1:-$(pick 'stop which')}"
-  gh codespace stop -c "$name"
-  ;;
-
+resume | attach) attach "${1:-$(pick 'resume which')}" ;;
+stop) gh codespace stop -c "${1:-$(pick 'stop which')}" ;;
 rm | delete)
-  name="${1:-$(pick 'delete which')}"
-  # -f skips gh's own prompt: you already picked this one off a list, and on a
+  # -f skips gh's own prompt: you picked this off a list already, and on a
   # phone a second confirmation is just another keystroke in a cramped shell.
+  name="${1:-$(pick 'delete which')}"
   gh codespace delete -c "$name" -f
   echo "deleted  $name"
   ;;
-
-*)
-  echo "agent-codespace: unknown command: $cmd" >&2
-  echo >&2
-  usage >&2
-  exit 1
-  ;;
+*) die "unknown command: $cmd (try --help)" ;;
 esac
